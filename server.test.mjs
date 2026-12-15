@@ -5,7 +5,7 @@ import {createServer} from 'node:net';
 import {once} from 'node:events';
 async function start(t,configured){
  const s=createServer();s.listen(0,'127.0.0.1');await once(s,'listening');const port=s.address().port;await new Promise(r=>s.close(r));
- const child=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:String(port),OPENAI_API_KEY:configured?'fake-test-key':'',ACCESS_CODE:configured?'test-access-code':''},stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:String(port),GROQ_API_KEY:configured?'fake-test-key':'',ACCESS_CODE:configured?'test-access-code':''},stdio:['ignore','pipe','pipe']});
  t.after(()=>child.kill());
  await Promise.race([once(child.stdout,'data'),once(child,'exit').then(()=>{throw new Error('Server exited');}),new Promise((_,reject)=>{const timer=setTimeout(()=>reject(new Error('Startup timeout')),5000);timer.unref();})]);
  return 'http://127.0.0.1:'+port;

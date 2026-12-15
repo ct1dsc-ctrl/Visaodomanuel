@@ -7,9 +7,9 @@ services:
     startCommand: npm start
     healthCheckPath: /health
     envVars:
-      - key: OPENAI_API_KEY
+      - key: GROQ_API_KEY
         sync: false
       - key: ACCESS_CODE
         sync: false
       - key: MAX_REQUESTS_PER_DAY
-        value: '120'
+        value: '60'
