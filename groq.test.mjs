@@ -16,3 +16,7 @@ test('reads text output safely',()=>{
  assert.equal(readDescription({choices:[{message:{content:'  Uma cadeira. '}}]}),'Uma cadeira.');
  assert.equal(readDescription({choices:[]}), '');
 });
+
+test('document mode permits longer transcription without raising scene limit',()=>{const current='data:image/jpeg;base64,AAAA';assert.equal(visionPayload('scene',{current}).max_completion_tokens,160);assert.equal(visionPayload('document',{current,mode:'document'}).max_completion_tokens,2400);});
+
+test('scene detail changes token budget without changing quick modes',()=>{const current='data:image/jpeg;base64,AAAA';assert.equal(visionPayload('scene',{current,detail:'brief'}).max_completion_tokens,80);assert.equal(visionPayload('scene',{current,detail:'normal'}).max_completion_tokens,160);assert.equal(visionPayload('scene',{current,detail:'detailed'}).max_completion_tokens,360);assert.equal(visionPayload('money',{current,mode:'money',detail:'detailed'}).max_completion_tokens,160);assert.equal(visionPayload('document',{current,mode:'document',detail:'brief'}).max_completion_tokens,2400);});
