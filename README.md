@@ -1,4 +1,4 @@
-# Visão do Manuel — 0.4 experimental (Groq)
+# Visão do Manuel — 0.5 experimental (Groq)
 Aplicação web independente da Bisca. Câmara traseira, deteção local de alterações de imagem, descrição automática por IA e síntese de voz do navegador em português de Portugal. Não é um sistema de navegação ou segurança. Não usar em deslocações como substituto da bengala/cão-guia.
 
 ## Executar
@@ -8,7 +8,7 @@ Node.js 22 ou superior, sem dependências externas. Definir `GROQ_API_KEY` de um
 `npm test`. No telemóvel Android: abrir HTTPS no Chrome, introduzir código, iniciar, autorizar câmara, aguardar descrição, rodar lentamente a câmara num local seguro, verificar se fala quando muda o cenário e se evita repetições, repetir a última descrição sem um novo pedido à IA, desligar a câmara para verificar o aviso, parar e verificar que câmara e fala param. Confirmar navegação TalkBack, idioma e foco. O protótipo ainda não foi ensaiado com hardware Android ou API real. Nesta versão a IA descreve apenas a imagem atual; a deteção de mudanças continua a ser local, sem enviar a imagem anterior. A deteção é por alteração visual, não por sensor de rotação; não é vídeo em tempo real. O limiar e os intervalos são experimentais.
 
 ## Privacidade
-Sem armazenamento de imagens no servidor da aplicação; uma imagem selecionada de cada vez são enviadas à API Groq, sujeitas às políticas de tratamento de dados do fornecedor. Consultar https://console.groq.com/docs/your-data e os controlos de privacidade da conta. Evitar imagens pessoais, documentos e terceiros; utilizar objetos domésticos para os testes. A aplicação não pede microfone. As imagens anteriores ficam em memória até parar. Não usar com dados confidenciais; evitar pessoas sem autorização. A página é pública se alojada publicamente, mas o endpoint da API exige um código privado. Para testes pessoais apenas; não é uma arquitetura de produção. Parar ao sair da página. Sem integração Ray-Ban Meta.
+Sem armazenamento de imagens no servidor da aplicação; uma imagem selecionada de cada vez são enviadas à API Groq, sujeitas às políticas de tratamento de dados do fornecedor. Consultar https://console.groq.com/docs/your-data e os controlos de privacidade da conta. Evitar imagens pessoais, documentos confidenciais e terceiros; utilizar objetos domésticos para os testes. O microfone só é solicitado ao ativar Comando de voz (reconhecimento do navegador, possivelmente externo). As imagens anteriores ficam em memória até parar. Não usar com dados confidenciais; evitar pessoas sem autorização. A página é pública se alojada publicamente, mas o endpoint da API exige um código privado. Para testes pessoais apenas; não é uma arquitetura de produção. Parar ao sair da página. Sem integração Ray-Ban Meta.
 
 ## Alterações 0.2
 Botão para repetir a última descrição sem consumir um pedido à API; aviso de espera pela primeira descrição; interrupção quando a câmara é desligada; limpeza da descrição ao parar. Configuração Render Blueprint incluída, ainda não publicada.
@@ -18,3 +18,6 @@ Foco exclusivo na descrição do ambiente, sem modo de leitura de texto. Durante
 
 ## Alterações 0.4
 Motor Groq visual, sem fallback pago; limite de 60 pedidos por dia e intervalo de 25 segundos. A versão 0.3 está preservada no histórico Git. Mantém os controlos TalkBack, interrupção de voz e pausa de oito segundos; não inclui leitura de textos. API real e telemóvel ainda por testar.
+
+## Alterações 0.5 (experimental)
+Quatro atalhos acessíveis: luminosidade aparente (não é um luxímetro), cor do objeto central, identificação de notas (não verifica autenticidade) e leitura literal de uma página impressa ou manuscrita. A imagem é captada ao acionar o atalho e pode aguardar o intervalo de 25 segundos; os pedidos partilham a quota de 60/dia. Documentos são enviados à Groq, não utilizar documentos confidenciais; a leitura pode conter erros, passagens ilegíveis ou ficar incompleta. Comando de voz opcional em português europeu por reconhecimento do navegador, sujeito a suporte e permissão de microfone. Os botões funcionam sem microfone. Testar em Android com TalkBack, API real, reconhecimento de voz e páginas longas antes de promover a versão. A versão 0.4 permanece na main enquanto esta ramificação é testada.
