@@ -13,6 +13,24 @@ function quickControls(enabled){sceneButton.disabled=!enabled;photoButton.disabl
 if(!Recognition)$('voice-help').textContent='O reconhecimento de voz não está disponível neste navegador. Usa os botões das opções rápidas.';
 let stream=null, timer=null, generation=0, active=false, previous=null, baseline=null, last=0, pending=null, inFlight=false, code='', lastText='', errors=0;
 const setStatus=t=>{if(status.textContent!==t)status.textContent=t;};
+const detailSelect=$('scene-detail'),rateSelect=$('voice-rate'),intervalSelect=$('scene-interval'),prefsStatus=$('prefs-status');
+const preferencesKey='visao.preferences.v1';
+const allowedDetails=['brief','normal','detailed'],allowedRates=[0.8,1,1.25],allowedIntervals=[25,40,60];
+let preferences={detail:'normal',rate:1,interval:25},detailRevision=0;
+try{const saved=JSON.parse(localStorage.getItem(preferencesKey)||'{}')||{};
+ if(allowedDetails.includes(saved.detail))preferences.detail=saved.detail;
+ if(allowedRates.includes(saved.rate))preferences.rate=saved.rate;
+ if(allowedIntervals.includes(saved.interval))preferences.interval=saved.interval;
+}catch{}
+detailSelect.value=preferences.detail;rateSelect.value=String(preferences.rate);intervalSelect.value=String(preferences.interval);
+function savePreferences(){
+ try{localStorage.setItem(preferencesKey,JSON.stringify(preferences));prefsStatus.textContent='Preferências guardadas neste navegador.';}
+ catch{prefsStatus.textContent='Preferências aplicadas nesta sessão. O navegador não permitiu guardá-las.';}
+}
+detailSelect.addEventListener('change',()=>{if(!allowedDetails.includes(detailSelect.value))return;preferences.detail=detailSelect.value;detailRevision++;baseline=null;lastText='';savePreferences();});
+rateSelect.addEventListener('change',()=>{const rate=Number(rateSelect.value);if(!allowedRates.includes(rate))return;preferences.rate=rate;savePreferences();});
+intervalSelect.addEventListener('change',()=>{const interval=Number(intervalSelect.value);if(!allowedIntervals.includes(interval))return;preferences.interval=interval;savePreferences();});
+
 
 const remember=$('remember-device'),forget=$('forget-device'),accessFields=$('access-fields'),sessionStatus=$('session-status');
 let remembered=false,authBusy=true;
@@ -58,7 +76,7 @@ async function keepScreenAwake(run){
   finally{lockPending=false;}
 }
 
-function speak(text){repeat.disabled=false;if(!('speechSynthesis' in window)){desc.setAttribute('aria-live','polite');desc.textContent=text;return;}desc.textContent=text;const voice=speechSynthesis.getVoices().find(v=>v.lang.toLowerCase()==='pt-pt');const parts=text.match(/[\s\S]{1,180}(?:\s|$)|[^\s]{1,180}/g)||[text];for(const part of parts){const u=new SpeechSynthesisUtterance(part);u.lang='pt-PT';if(voice)u.voice=voice;speechSynthesis.speak(u);}}
+function speak(text){repeat.disabled=false;if(!('speechSynthesis' in window)){desc.setAttribute('aria-live','polite');desc.textContent=text;return;}desc.textContent=text;const voice=speechSynthesis.getVoices().find(v=>v.lang.toLowerCase()==='pt-pt');const parts=text.match(/[\s\S]{1,180}(?:\s|$)|[^\s]{1,180}/g)||[text];for(const part of parts){const u=new SpeechSynthesisUtterance(part);u.lang='pt-PT';u.rate=preferences.rate;if(voice)u.voice=voice;speechSynthesis.speak(u);}}
 function interruptSpeech(force=false){
   if(!active)return;
   const now=performance.now(), synth=window.speechSynthesis;
@@ -171,11 +189,11 @@ voiceButton.addEventListener('click',()=>{if(!active||!Recognition||listening)re
 
 async function tick(run){if(!active||run!==generation)return;void keepScreenAwake(run);if(listening||photoPreparing||photoShooting)return;if(quickJob){await runQuick(run);return;}if(quiet.isQuiet(performance.now())||inFlight||video.readyState<2||!video.videoWidth||window.speechSynthesis?.speaking||window.speechSynthesis?.pending)return;
   if(photoMode){const now=performance.now();if(last&&now-last<25000)return;const current=photoSample();if(!photoBaseline||difference(photoBaseline,current)>=0.025){quickJob={mode:'photo'};await runQuick(run);}return;}
-  ctx.drawImage(video,0,0,32,24);const current=ctx.getImageData(0,0,32,24).data;const now=performance.now();if(last&&now-last<25000)return;if(!shouldDescribe({baseline,current,elapsed:now-last}))return;
-  inFlight=true;const speechRevision=quiet.snapshot();last=now;let frame;try{frame=capture();}catch(e){inFlight=false;setStatus(e.message);return;}const controller=new AbortController();pending=controller;
-  try{const response=await fetch('/api/describe',{method:'POST',headers:{'Content-Type':'application/json','X-Access-Code':code},body:JSON.stringify({current:frame}),signal:controller.signal});const data=await response.json();if(run!==generation)return;
+  ctx.drawImage(video,0,0,32,24);const current=ctx.getImageData(0,0,32,24).data;const now=performance.now();if(last&&now-last<preferences.interval*1000)return;if(!shouldDescribe({baseline,current,elapsed:now-last}))return;
+  inFlight=true;const speechRevision=quiet.snapshot(),revision=detailRevision,detail=preferences.detail;last=now;let frame;try{frame=capture();}catch(e){inFlight=false;setStatus(e.message);return;}const controller=new AbortController();pending=controller;
+  try{const response=await fetch('/api/describe',{method:'POST',headers:{'Content-Type':'application/json','X-Access-Code':code},body:JSON.stringify({current:frame,detail}),signal:controller.signal});const data=await response.json();if(run!==generation)return;
     if(!response.ok){if(response.status===401||response.status===503||data.quota||data.error?.includes('Limite diário')){if(response.status===401)expiredSession();halt(data.error);return;}throw new Error(data.error||'Erro de ligação.');}
-    errors=0;if(photoMode||quickJob)return;baseline=current;previous=frame;setStatus('A observar.');const text=data.description?.trim();if(text&&text.toLowerCase()!==lastText.toLowerCase()){lastText=text;repeat.disabled=false;if(quiet.allowsAutomaticSpeech(speechRevision,performance.now()))speak(text);else {desc.setAttribute('aria-live','off');desc.textContent=text;}}
+    errors=0;if(photoMode||quickJob||revision!==detailRevision)return;baseline=current;previous=frame;setStatus('A observar.');const text=data.description?.trim();if(text&&text.toLowerCase()!==lastText.toLowerCase()){lastText=text;repeat.disabled=false;if(quiet.allowsAutomaticSpeech(speechRevision,performance.now()))speak(text);else {desc.setAttribute('aria-live','off');desc.textContent=text;}}
   }catch(e){if(run!==generation)return;errors++;if(errors>=3){halt('Análise interrompida. '+(e.message||'Erro de ligação.'));return;}setStatus('Falha temporária. A tentar novamente.');}
   finally{if(run===generation){pending=null;inFlight=false;last=performance.now();}}
 }
