@@ -1,4 +1,4 @@
-import {difference,shouldDescribe} from './motion.js';
+import {difference,shouldRequestScene} from './motion.js';
 import {createQuietPeriod} from './quiet.js';
 const quiet=createQuietPeriod();
 const $=id=>document.getElementById(id), video=$('preview'), start=$('start'), stop=$('stop'), status=$('status'), desc=$('description'), access=$('access'), repeat=$('repeat'), silence=$('silence');
@@ -11,7 +11,7 @@ const sceneButton=$('quick-scene'),voiceButton=$('quick-voice'),cancelButton=$('
 let quickJob=null,manualRunning=false,recognition=null,listening=false,manualRevision=0;
 function quickControls(enabled){sceneButton.disabled=!enabled;photoButton.disabled=!enabled;shutter.disabled=!enabled||!photoMode||photoPreparing||photoShooting;for(const b of Object.values(quickButtons))b.disabled=!enabled;voiceButton.disabled=!enabled||!Recognition;cancelButton.disabled=!quickJob&&!manualRunning&&!photoMode;}
 if(!Recognition)$('voice-help').textContent='O reconhecimento de voz não está disponível neste navegador. Usa os botões das opções rápidas.';
-let stream=null, timer=null, generation=0, active=false, previous=null, baseline=null, last=0, pending=null, inFlight=false, code='', lastText='', errors=0;
+let stream=null, timer=null, generation=0, active=false, previous=null, baseline=null, last=0, lastStarted=null, sceneRefresh=false, pending=null, inFlight=false, code='', lastText='', errors=0;
 const setStatus=t=>{if(status.textContent!==t)status.textContent=t;};
 const detailSelect=$('scene-detail'),rateSelect=$('voice-rate'),intervalSelect=$('scene-interval'),prefsStatus=$('prefs-status');
 const preferencesKey='visao.preferences.v1';
@@ -81,18 +81,20 @@ function speak(text){repeat.disabled=false;if(!('speechSynthesis' in window)){de
 function interruptSpeech(force=false){
   if(!active)return;
   const now=performance.now(), synth=window.speechSynthesis;
-  if(!force&&!inFlight&&!synth?.speaking&&!synth?.pending&&!quiet.isQuiet(now))return;
-  quiet.interrupt(now);synth?.cancel();if(!synth)desc.setAttribute('aria-live','off');
+  const scene=!photoMode&&!photoPreparing&&!photoShooting&&!quickJob&&!manualRunning&&!listening;
+  if(!force&&!inFlight&&!synth?.speaking&&!synth?.pending&&!quiet.isQuiet(now)&&!(scene&&sceneRefresh))return;
+  if(scene)sceneRefresh=true;
+  quiet.interrupt(now,scene?2000:8000);synth?.cancel();if(!synth)desc.setAttribute('aria-live','off');
 }
 // TalkBack may consume raw touch events; focus and activation provide additional routes.
 for(const event of ['pointerdown','touchstart','focusin','keydown','click'])document.addEventListener(event,()=>interruptSpeech(),{capture:true,passive:true});
-function halt(message='Parado.',focus=true){generation++;active=false;photoMode=false;photoBaseline=null;photoPreparing=false;photoShooting=false;releaseScreenLock();quickJob=null;manualRunning=false;manualRevision++;listening=false;recognition?.abort();recognition=null;quickControls(false);quiet.reset();silence.disabled=true;if(timer)clearInterval(timer);timer=null;pending?.abort();pending=null;inFlight=false;stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;window.speechSynthesis?.cancel();repeat.disabled=true;desc.textContent='Ainda sem descrição.';previous=baseline=null;lastText='';code='';start.disabled=false;stop.disabled=true;access.disabled=false;remember.disabled=false;setStatus(message);if(focus)start.focus();}
+function halt(message='Parado.',focus=true){generation++;active=false;photoMode=false;photoBaseline=null;photoPreparing=false;photoShooting=false;releaseScreenLock();quickJob=null;manualRunning=false;manualRevision++;listening=false;recognition?.abort();recognition=null;quickControls(false);quiet.reset();sceneRefresh=false;lastStarted=null;silence.disabled=true;if(timer)clearInterval(timer);timer=null;pending?.abort();pending=null;inFlight=false;stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;window.speechSynthesis?.cancel();repeat.disabled=true;desc.textContent='Ainda sem descrição.';previous=baseline=null;lastText='';code='';start.disabled=false;stop.disabled=true;access.disabled=false;remember.disabled=false;setStatus(message);if(focus)start.focus();}
 function capture(mode='scene'){const w=video.videoWidth,h=video.videoHeight;let limit=mode==='document'?1600:640;for(let i=0;i<5;i++){const scale=Math.min(1,limit/Math.max(w,h));full.width=Math.max(1,Math.round(w*scale));full.height=Math.max(1,Math.round(h*scale));big.drawImage(video,0,0,full.width,full.height);const frame=full.toDataURL('image/jpeg',mode==='document'?0.78:0.65);if(frame.length<350000)return frame;limit=Math.floor(limit*0.75);}throw new Error('Imagem demasiado grande.');}
 function resumeScene(){
  if(!active||video.readyState<2){setStatus('Inicia a câmara primeiro.');return;}
  photoMode=false;photoBaseline=null;photoPreparing=false;photoShooting=false;quickJob=null;manualRevision++;
  if(manualRunning)pending?.abort();
- window.speechSynthesis?.cancel();quiet.reset();
+ window.speechSynthesis?.cancel();quiet.reset();sceneRefresh=false;
  baseline=null;previous=null;lastText='';
  quickControls(true);setStatus('Descrição contínua retomada. A observar o ambiente.');
  // Keep the existing request interval and daily quota; never bypass them.
@@ -119,7 +121,7 @@ async function startPhoto(){
  if(!active||video.readyState<2||!video.videoWidth){setStatus('Inicia a câmara primeiro.');return;}
  if(manualRunning||photoPreparing||photoShooting){setStatus('Já existe uma operação em curso. Aguarda a resposta ou cancela a opção.');return;}
  window.speechSynthesis?.cancel();quiet.interrupt(performance.now());
- photoMode=true;photoBaseline=null;photoPreparing=true;quickJob=null;const revision=++manualRevision,run=generation;quickControls(true);
+ sceneRefresh=false;photoMode=true;photoBaseline=null;photoPreparing=true;quickJob=null;const revision=++manualRevision,run=generation;quickControls(true);
  setStatus('Fotografia assistida. A preparar a câmara.');
  try{
    const track=stream?.getVideoTracks()[0];
@@ -170,10 +172,10 @@ async function takePhoto(){
  finally{if(run===generation&&revision===manualRevision){photoShooting=false;quickControls(true);}}
 }
 photoButton.addEventListener('click',startPhoto);shutter.addEventListener('click',takePhoto);
-function chooseQuick(mode){if(!active||video.readyState<2||!video.videoWidth){setStatus('Inicia a câmara primeiro.');return;}if(manualRunning){setStatus('Já existe uma opção rápida em processamento.');return;}try{const frame=capture(mode);photoMode=false;photoBaseline=null;photoPreparing=false;photoShooting=false;window.speechSynthesis?.cancel();quiet.interrupt(performance.now());quickJob={mode,frame};manualRevision++;quickControls(true);setStatus(quickLabels[mode]+': imagem captada. A aguardar análise.');tick(generation);}catch(e){setStatus(e.message);}}
+function chooseQuick(mode){if(!active||video.readyState<2||!video.videoWidth){setStatus('Inicia a câmara primeiro.');return;}if(manualRunning){setStatus('Já existe uma opção rápida em processamento.');return;}try{const frame=capture(mode);sceneRefresh=false;photoMode=false;photoBaseline=null;photoPreparing=false;photoShooting=false;window.speechSynthesis?.cancel();quiet.interrupt(performance.now());quickJob={mode,frame};manualRevision++;quickControls(true);setStatus(quickLabels[mode]+': imagem captada. A aguardar análise.');tick(generation);}catch(e){setStatus(e.message);}}
 async function runQuick(run){const job=quickJob;if(!job||inFlight||manualRunning)return;const remaining=last?25000-(performance.now()-last):0;if(remaining>0){setStatus(job.mode==='photo'?'Fotografia assistida: a aguardar o intervalo para verificar o enquadramento.':quickLabels[job.mode]+': imagem captada. A aguardar o intervalo entre pedidos.');return;}
  if(job.mode==='photo'){if(!photoMode||video.readyState<2||!video.videoWidth)return;try{job.frame=capture('photo');photoBaseline=photoSample();}catch(e){quickJob=null;setStatus(e.message);return;}}
- quickJob=null;manualRunning=true;inFlight=true;const revision=manualRevision,speechRevision=quiet.snapshot();quickControls(true);last=performance.now();const controller=new AbortController();pending=controller;setStatus(quickLabels[job.mode]+': a analisar.');
+ quickJob=null;manualRunning=true;inFlight=true;const revision=manualRevision,speechRevision=quiet.snapshot();quickControls(true);last=lastStarted=performance.now();const controller=new AbortController();pending=controller;setStatus(quickLabels[job.mode]+': a analisar.');
  try{const response=await fetch('/api/describe',{method:'POST',headers:{'Content-Type':'application/json','X-Access-Code':code},body:JSON.stringify({current:job.frame,mode:job.mode}),signal:controller.signal});const data=await response.json();if(run!==generation||revision!==manualRevision)return;
  if(!response.ok){if(response.status===401||response.status===503||data.quota||data.error?.includes('Limite diário')){if(response.status===401)expiredSession();halt(data.error);return;}if(response.status===429){quickJob=job;setStatus('A aguardar o intervalo entre pedidos.');return;}throw new Error(data.error||'Erro de ligação.');}
  let text=(data.description?.trim()||'Não foi possível identificar informação.')+(data.truncated&&job.mode==='document'?' Atenção: resposta incompleta, fotografa o documento por secções.':'');
@@ -190,11 +192,15 @@ voiceButton.addEventListener('click',()=>{if(!active||!Recognition||listening)re
 
 async function tick(run){if(!active||run!==generation)return;void keepScreenAwake(run);if(listening||photoPreparing||photoShooting)return;if(quickJob){await runQuick(run);return;}if(quiet.isQuiet(performance.now())||inFlight||video.readyState<2||!video.videoWidth||window.speechSynthesis?.speaking||window.speechSynthesis?.pending)return;
   if(photoMode){const now=performance.now();if(last&&now-last<25000)return;const current=photoSample();if(!photoBaseline||difference(photoBaseline,current)>=0.025){quickJob={mode:'photo'};await runQuick(run);}return;}
-  ctx.drawImage(video,0,0,32,24);const current=ctx.getImageData(0,0,32,24).data;const now=performance.now();if(last&&now-last<preferences.interval*1000)return;if(!shouldDescribe({baseline,current,elapsed:now-last}))return;
-  inFlight=true;const speechRevision=quiet.snapshot(),revision=detailRevision,detail=preferences.detail;last=now;let frame;try{frame=capture();}catch(e){inFlight=false;setStatus(e.message);return;}const controller=new AbortController();pending=controller;
+  ctx.drawImage(video,0,0,32,24);const current=ctx.getImageData(0,0,32,24).data;const now=performance.now(),priority=sceneRefresh;if(!shouldRequestScene({priority,now,lastStarted,lastFinished:last,interval:preferences.interval,baseline,current}))return;
+  inFlight=true;const speechRevision=quiet.snapshot(),revision=detailRevision,detail=preferences.detail;let frame;try{frame=capture();}catch(e){inFlight=false;setStatus(e.message);return;}last=lastStarted=performance.now();const controller=new AbortController();pending=controller;
   try{const response=await fetch('/api/describe',{method:'POST',headers:{'Content-Type':'application/json','X-Access-Code':code},body:JSON.stringify({current:frame,detail}),signal:controller.signal});const data=await response.json();if(run!==generation)return;
-    if(!response.ok){if(response.status===401||response.status===503||data.quota||data.error?.includes('Limite diário')){if(response.status===401)expiredSession();halt(data.error);return;}throw new Error(data.error||'Erro de ligação.');}
-    errors=0;if(photoMode||quickJob||revision!==detailRevision)return;baseline=current;previous=frame;setStatus('A observar.');const text=data.description?.trim();if(text&&text.toLowerCase()!==lastText.toLowerCase()){lastText=text;repeat.disabled=false;if(quiet.allowsAutomaticSpeech(speechRevision,performance.now()))speak(text);else {desc.setAttribute('aria-live','off');desc.textContent=text;}}
+    if(!response.ok){if(response.status===401||response.status===503||data.quota||data.error?.includes('Limite diário')){if(response.status===401)expiredSession();halt(data.error);return;}if(response.status===429){setStatus('A aguardar o intervalo entre pedidos.');return;}throw new Error(data.error||'Erro de ligação.');}
+    errors=0;if(photoMode||quickJob||revision!==detailRevision)return;
+    // Never let a response started before interruption become the new baseline or satisfy priority refresh.
+    if(sceneRefresh&&quiet.snapshot()!==speechRevision)return;
+    if(priority)sceneRefresh=false;
+    baseline=current;previous=frame;setStatus('A observar.');const text=data.description?.trim();if(text&&(priority||text.toLowerCase()!==lastText.toLowerCase())){lastText=text;repeat.disabled=false;if(quiet.allowsAutomaticSpeech(speechRevision,performance.now()))speak(text);else {desc.setAttribute('aria-live','off');desc.textContent=text;}}
   }catch(e){if(run!==generation)return;errors++;if(errors>=3){halt('Análise interrompida. '+(e.message||'Erro de ligação.'));return;}setStatus('Falha temporária. A tentar novamente.');}
   finally{if(run===generation){pending=null;inFlight=false;last=performance.now();}}
 }
@@ -210,7 +216,7 @@ start.addEventListener('click',async()=>{if(active||authBusy)return;
  }else{code='';}
  if(document.hidden){code='';setStatus('Abre a página e carrega novamente em Iniciar.');return;}
   const run=++generation;active=true;lockRetryAt=0;void keepScreenAwake(run);quiet.reset();silence.disabled=false;start.disabled=true;stop.disabled=false;access.disabled=true;remember.disabled=true;stop.focus();setStatus('A pedir autorização para a câmara.');
-  try{const acquired=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1600},height:{ideal:1200}},audio:false});if(run!==generation){acquired.getTracks().forEach(t=>t.stop());return;}stream=acquired;for(const track of stream.getVideoTracks()){track.addEventListener('ended',()=>{if(run===generation&&active)halt('Câmara desligada. Análise interrompida.');},{once:true});}video.srcObject=stream;await video.play();if(run!==generation)return;quickControls(true);errors=0;last=0;setStatus('A aguardar a primeira descrição.');timer=setInterval(()=>tick(run),700);tick(run);}
+  try{const acquired=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1600},height:{ideal:1200}},audio:false});if(run!==generation){acquired.getTracks().forEach(t=>t.stop());return;}stream=acquired;for(const track of stream.getVideoTracks()){track.addEventListener('ended',()=>{if(run===generation&&active)halt('Câmara desligada. Análise interrompida.');},{once:true});}video.srcObject=stream;await video.play();if(run!==generation)return;quickControls(true);errors=0;last=0;lastStarted=null;sceneRefresh=false;setStatus('A aguardar a primeira descrição.');timer=setInterval(()=>tick(run),700);tick(run);}
   catch{if(run===generation)halt('Não foi possível iniciar a câmara. Verifica as permissões.');}
 });
 silence.addEventListener('click',()=>interruptSpeech(true));
