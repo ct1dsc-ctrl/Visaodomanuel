@@ -11,6 +11,24 @@ function quickControls(enabled){for(const b of Object.values(quickButtons))b.dis
 if(!Recognition)$('voice-help').textContent='O reconhecimento de voz não está disponível neste navegador. Usa os quatro botões.';
 let stream=null, timer=null, generation=0, active=false, previous=null, baseline=null, last=0, pending=null, inFlight=false, code='', lastText='', errors=0;
 const setStatus=t=>{if(status.textContent!==t)status.textContent=t;};
+
+const wakeStatus=$('wake-status');
+let screenLock=null,lockPending=false,lockRetryAt=0;
+const reportWake=t=>{if(wakeStatus.textContent!==t)wakeStatus.textContent=t;};
+function releaseScreenLock(){const held=screenLock;screenLock=null;if(held&&!held.released)held.release().catch(()=>{});reportWake('Ecrã: temporizador normal do telemóvel.');}
+async function keepScreenAwake(run){
+  if(!active||run!==generation||document.hidden||lockPending||screenLock&&!screenLock.released||performance.now()<lockRetryAt)return;
+  if(!navigator.wakeLock?.request){reportWake('Ecrã: o navegador não suporta manter o ecrã ativo.');lockRetryAt=Infinity;return;}
+  lockPending=true;
+  try{
+    const held=await navigator.wakeLock.request('screen');
+    if(!active||run!==generation||document.hidden){await held.release();return;}
+    screenLock=held;reportWake('Ecrã: manter ativo enquanto a Visão do Manuel funciona.');
+    held.addEventListener('release',()=>{if(screenLock!==held)return;screenLock=null;if(active&&run===generation&&!document.hidden){lockRetryAt=performance.now()+10000;reportWake('Ecrã: o sistema suspendeu a proteção. A tentar recuperar.');}},{once:true});
+  }catch{if(active&&run===generation){lockRetryAt=performance.now()+30000;reportWake('Ecrã: o sistema não permitiu manter o ecrã ativo.');}}
+  finally{lockPending=false;}
+}
+
 function speak(text){repeat.disabled=false;if(!('speechSynthesis' in window)){desc.setAttribute('aria-live','polite');desc.textContent=text;return;}desc.textContent=text;const voice=speechSynthesis.getVoices().find(v=>v.lang.toLowerCase()==='pt-pt');const parts=text.match(/[\s\S]{1,180}(?:\s|$)|[^\s]{1,180}/g)||[text];for(const part of parts){const u=new SpeechSynthesisUtterance(part);u.lang='pt-PT';if(voice)u.voice=voice;speechSynthesis.speak(u);}}
 function interruptSpeech(force=false){
   if(!active)return;
@@ -20,7 +38,7 @@ function interruptSpeech(force=false){
 }
 // TalkBack may consume raw touch events; focus and activation provide additional routes.
 for(const event of ['pointerdown','touchstart','focusin','keydown','click'])document.addEventListener(event,()=>interruptSpeech(),{capture:true,passive:true});
-function halt(message='Parado.',focus=true){generation++;active=false;quickJob=null;manualRunning=false;manualRevision++;listening=false;recognition?.abort();recognition=null;quickControls(false);quiet.reset();silence.disabled=true;if(timer)clearInterval(timer);timer=null;pending?.abort();pending=null;inFlight=false;stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;window.speechSynthesis?.cancel();repeat.disabled=true;desc.textContent='Ainda sem descrição.';previous=baseline=null;lastText='';code='';start.disabled=false;stop.disabled=true;access.disabled=false;setStatus(message);if(focus)start.focus();}
+function halt(message='Parado.',focus=true){generation++;active=false;releaseScreenLock();quickJob=null;manualRunning=false;manualRevision++;listening=false;recognition?.abort();recognition=null;quickControls(false);quiet.reset();silence.disabled=true;if(timer)clearInterval(timer);timer=null;pending?.abort();pending=null;inFlight=false;stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;window.speechSynthesis?.cancel();repeat.disabled=true;desc.textContent='Ainda sem descrição.';previous=baseline=null;lastText='';code='';start.disabled=false;stop.disabled=true;access.disabled=false;setStatus(message);if(focus)start.focus();}
 function capture(mode='scene'){const w=video.videoWidth,h=video.videoHeight;let limit=mode==='document'?1600:640;for(let i=0;i<5;i++){const scale=Math.min(1,limit/Math.max(w,h));full.width=Math.max(1,Math.round(w*scale));full.height=Math.max(1,Math.round(h*scale));big.drawImage(video,0,0,full.width,full.height);const frame=full.toDataURL('image/jpeg',mode==='document'?0.78:0.65);if(frame.length<350000)return frame;limit=Math.floor(limit*0.75);}throw new Error('Imagem demasiado grande.');}
 function chooseQuick(mode){if(!active||video.readyState<2||!video.videoWidth){setStatus('Inicia a câmara primeiro.');return;}if(manualRunning){setStatus('Já existe uma opção rápida em processamento.');return;}try{window.speechSynthesis?.cancel();quiet.interrupt(performance.now());quickJob={mode,frame:capture(mode)};manualRevision++;quickControls(true);setStatus(quickLabels[mode]+': imagem captada. A aguardar análise.');tick(generation);}catch(e){setStatus(e.message);}}
 async function runQuick(run){const job=quickJob;if(!job||inFlight||manualRunning)return;const remaining=last?25000-(performance.now()-last):0;if(remaining>0){setStatus(quickLabels[job.mode]+': imagem captada. A aguardar o intervalo entre pedidos.');return;}
@@ -37,7 +55,7 @@ voiceButton.addEventListener('click',()=>{if(!active||!Recognition||listening)re
  r.onresult=e=>{if(run!==generation||recognition!==r)return;const t=e.results[0][0].transcript.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');const mode=/\b(documentos?|ler|leitura|manuscrito|texto)\b/.test(t)?'document':/\b(notas?|dinheiro|euros?)\b/.test(t)?'money':/\b(cores?|cor|tonalidade)\b/.test(t)?'color':/\b(luminosidade|luz|iluminacao|escuro|claro)\b/.test(t)?'light':null;if(mode)chooseQuick(mode);else setStatus('Comando não reconhecido. Tenta novamente ou usa os botões.');};
  r.onerror=()=>{if(run===generation)setStatus('Reconhecimento de voz indisponível. Usa os botões.');};r.onend=()=>{if(recognition===r){recognition=null;listening=false;}};try{r.start();}catch{recognition=null;listening=false;setStatus('Não foi possível ativar o microfone. Usa os botões.');}});
 
-async function tick(run){if(!active||run!==generation)return;if(listening)return;if(quickJob){await runQuick(run);return;}if(quiet.isQuiet(performance.now())||inFlight||video.readyState<2||!video.videoWidth||window.speechSynthesis?.speaking||window.speechSynthesis?.pending)return;
+async function tick(run){if(!active||run!==generation)return;void keepScreenAwake(run);if(listening)return;if(quickJob){await runQuick(run);return;}if(quiet.isQuiet(performance.now())||inFlight||video.readyState<2||!video.videoWidth||window.speechSynthesis?.speaking||window.speechSynthesis?.pending)return;
   ctx.drawImage(video,0,0,32,24);const current=ctx.getImageData(0,0,32,24).data;const now=performance.now();if(last&&now-last<25000)return;if(!shouldDescribe({baseline,current,elapsed:now-last}))return;
   inFlight=true;const speechRevision=quiet.snapshot();last=now;let frame;try{frame=capture();}catch(e){inFlight=false;setStatus(e.message);return;}const controller=new AbortController();pending=controller;
   try{const response=await fetch('/api/describe',{method:'POST',headers:{'Content-Type':'application/json','X-Access-Code':code},body:JSON.stringify({current:frame}),signal:controller.signal});const data=await response.json();if(run!==generation)return;
@@ -47,7 +65,7 @@ async function tick(run){if(!active||run!==generation)return;if(listening)return
   finally{if(run===generation){pending=null;inFlight=false;last=performance.now();}}
 }
 start.addEventListener('click',async()=>{if(active)return;code=access.value.trim();if(!code){setStatus('Introduz o código de acesso.');access.focus();return;}if(!navigator.mediaDevices?.getUserMedia){setStatus('A câmara requer uma página HTTPS num navegador compatível.');return;}
-  const run=++generation;active=true;quiet.reset();silence.disabled=false;start.disabled=true;stop.disabled=false;access.disabled=true;stop.focus();setStatus('A pedir autorização para a câmara.');
+  const run=++generation;active=true;lockRetryAt=0;void keepScreenAwake(run);quiet.reset();silence.disabled=false;start.disabled=true;stop.disabled=false;access.disabled=true;stop.focus();setStatus('A pedir autorização para a câmara.');
   try{const acquired=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1600},height:{ideal:1200}},audio:false});if(run!==generation){acquired.getTracks().forEach(t=>t.stop());return;}stream=acquired;for(const track of stream.getVideoTracks()){track.addEventListener('ended',()=>{if(run===generation&&active)halt('Câmara desligada. Análise interrompida.');},{once:true});}video.srcObject=stream;await video.play();if(run!==generation)return;quickControls(true);errors=0;last=0;setStatus('A aguardar a primeira descrição.');timer=setInterval(()=>tick(run),700);tick(run);}
   catch{if(run===generation)halt('Não foi possível iniciar a câmara. Verifica as permissões.');}
 });
