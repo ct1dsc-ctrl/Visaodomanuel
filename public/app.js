@@ -5,10 +5,10 @@ const $=id=>document.getElementById(id), video=$('preview'), start=$('start'), s
 const small=document.createElement('canvas'), full=document.createElement('canvas');small.width=32;small.height=24;const ctx=small.getContext('2d',{willReadFrequently:true}), big=full.getContext('2d');
 const quickLabels={light:'Luminosidade',color:'Identificar cor',money:'Reconhecer notas',document:'Ler documento'};
 const quickButtons=Object.fromEntries(Object.keys(quickLabels).map(mode=>[mode,$('quick-'+mode)]));
-const voiceButton=$('quick-voice'),cancelButton=$('quick-cancel'),Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+const sceneButton=$('quick-scene'),voiceButton=$('quick-voice'),cancelButton=$('quick-cancel'),Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
 let quickJob=null,manualRunning=false,recognition=null,listening=false,manualRevision=0;
-function quickControls(enabled){for(const b of Object.values(quickButtons))b.disabled=!enabled;voiceButton.disabled=!enabled||!Recognition;cancelButton.disabled=!quickJob&&!manualRunning;}
-if(!Recognition)$('voice-help').textContent='O reconhecimento de voz não está disponível neste navegador. Usa os quatro botões.';
+function quickControls(enabled){sceneButton.disabled=!enabled;for(const b of Object.values(quickButtons))b.disabled=!enabled;voiceButton.disabled=!enabled||!Recognition;cancelButton.disabled=!quickJob&&!manualRunning;}
+if(!Recognition)$('voice-help').textContent='O reconhecimento de voz não está disponível neste navegador. Usa os botões das opções rápidas.';
 let stream=null, timer=null, generation=0, active=false, previous=null, baseline=null, last=0, pending=null, inFlight=false, code='', lastText='', errors=0;
 const setStatus=t=>{if(status.textContent!==t)status.textContent=t;};
 
@@ -67,6 +67,17 @@ function interruptSpeech(force=false){
 for(const event of ['pointerdown','touchstart','focusin','keydown','click'])document.addEventListener(event,()=>interruptSpeech(),{capture:true,passive:true});
 function halt(message='Parado.',focus=true){generation++;active=false;releaseScreenLock();quickJob=null;manualRunning=false;manualRevision++;listening=false;recognition?.abort();recognition=null;quickControls(false);quiet.reset();silence.disabled=true;if(timer)clearInterval(timer);timer=null;pending?.abort();pending=null;inFlight=false;stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;window.speechSynthesis?.cancel();repeat.disabled=true;desc.textContent='Ainda sem descrição.';previous=baseline=null;lastText='';code='';start.disabled=false;stop.disabled=true;access.disabled=false;remember.disabled=false;setStatus(message);if(focus)start.focus();}
 function capture(mode='scene'){const w=video.videoWidth,h=video.videoHeight;let limit=mode==='document'?1600:640;for(let i=0;i<5;i++){const scale=Math.min(1,limit/Math.max(w,h));full.width=Math.max(1,Math.round(w*scale));full.height=Math.max(1,Math.round(h*scale));big.drawImage(video,0,0,full.width,full.height);const frame=full.toDataURL('image/jpeg',mode==='document'?0.78:0.65);if(frame.length<350000)return frame;limit=Math.floor(limit*0.75);}throw new Error('Imagem demasiado grande.');}
+function resumeScene(){
+ if(!active||video.readyState<2){setStatus('Inicia a câmara primeiro.');return;}
+ quickJob=null;manualRevision++;
+ if(manualRunning)pending?.abort();
+ window.speechSynthesis?.cancel();quiet.reset();
+ baseline=null;previous=null;lastText='';
+ quickControls(true);setStatus('Descrição contínua retomada. A observar o ambiente.');
+ // Keep the existing request interval and daily quota; never bypass them.
+ void tick(generation);
+}
+sceneButton.addEventListener('click',resumeScene);
 function chooseQuick(mode){if(!active||video.readyState<2||!video.videoWidth){setStatus('Inicia a câmara primeiro.');return;}if(manualRunning){setStatus('Já existe uma opção rápida em processamento.');return;}try{window.speechSynthesis?.cancel();quiet.interrupt(performance.now());quickJob={mode,frame:capture(mode)};manualRevision++;quickControls(true);setStatus(quickLabels[mode]+': imagem captada. A aguardar análise.');tick(generation);}catch(e){setStatus(e.message);}}
 async function runQuick(run){const job=quickJob;if(!job||inFlight||manualRunning)return;const remaining=last?25000-(performance.now()-last):0;if(remaining>0){setStatus(quickLabels[job.mode]+': imagem captada. A aguardar o intervalo entre pedidos.');return;}
  quickJob=null;manualRunning=true;inFlight=true;const revision=manualRevision,speechRevision=quiet.snapshot();quickControls(true);last=performance.now();const controller=new AbortController();pending=controller;setStatus(quickLabels[job.mode]+': a analisar.');
@@ -78,8 +89,8 @@ async function runQuick(run){const job=quickJob;if(!job||inFlight||manualRunning
 }
 for(const [mode,button] of Object.entries(quickButtons))button.addEventListener('click',()=>chooseQuick(mode));
 cancelButton.addEventListener('click',()=>{quickJob=null;manualRevision++;if(manualRunning)pending?.abort();window.speechSynthesis?.cancel();quiet.interrupt(performance.now());quickControls(active);setStatus('Opção rápida cancelada.');});
-voiceButton.addEventListener('click',()=>{if(!active||!Recognition||listening)return;window.speechSynthesis?.cancel();quiet.interrupt(performance.now());const run=generation;const r=new Recognition();recognition=r;listening=true;r.lang='pt-PT';r.continuous=false;r.interimResults=false;r.maxAlternatives=1;setStatus('A ouvir. Diz luminosidade, cor, notas ou ler documento.');
- r.onresult=e=>{if(run!==generation||recognition!==r)return;const t=e.results[0][0].transcript.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');const mode=/\b(documentos?|ler|leitura|manuscrito|texto)\b/.test(t)?'document':/\b(notas?|dinheiro|euros?)\b/.test(t)?'money':/\b(cores?|cor|tonalidade)\b/.test(t)?'color':/\b(luminosidade|luz|iluminacao|escuro|claro)\b/.test(t)?'light':null;if(mode)chooseQuick(mode);else setStatus('Comando não reconhecido. Tenta novamente ou usa os botões.');};
+voiceButton.addEventListener('click',()=>{if(!active||!Recognition||listening)return;window.speechSynthesis?.cancel();quiet.interrupt(performance.now());const run=generation;const r=new Recognition();recognition=r;listening=true;r.lang='pt-PT';r.continuous=false;r.interimResults=false;r.maxAlternatives=1;setStatus('A ouvir. Diz descrição contínua, luminosidade, cor, notas ou ler documento.');
+ r.onresult=e=>{if(run!==generation||recognition!==r)return;const t=e.results[0][0].transcript.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');const mode=/\b(descricao|descrever|observacao|observar|ambiente|continua)\b/.test(t)&&!/\b(documentos?|ler|leitura|manuscrito|texto|notas?|dinheiro|euros?|cores?|cor|tonalidade|luminosidade|luz|iluminacao|escuro|claro)\b/.test(t)?'scene':/\b(documentos?|ler|leitura|manuscrito|texto)\b/.test(t)?'document':/\b(notas?|dinheiro|euros?)\b/.test(t)?'money':/\b(cores?|cor|tonalidade)\b/.test(t)?'color':/\b(luminosidade|luz|iluminacao|escuro|claro)\b/.test(t)?'light':null;if(mode==='scene')resumeScene();else if(mode)chooseQuick(mode);else setStatus('Comando não reconhecido. Tenta novamente ou usa os botões.');};
  r.onerror=()=>{if(run===generation)setStatus('Reconhecimento de voz indisponível. Usa os botões.');};r.onend=()=>{if(recognition===r){recognition=null;listening=false;}};try{r.start();}catch{recognition=null;listening=false;setStatus('Não foi possível ativar o microfone. Usa os botões.');}});
 
 async function tick(run){if(!active||run!==generation)return;void keepScreenAwake(run);if(listening)return;if(quickJob){await runQuick(run);return;}if(quiet.isQuiet(performance.now())||inFlight||video.readyState<2||!video.videoWidth||window.speechSynthesis?.speaking||window.speechSynthesis?.pending)return;
