@@ -6,10 +6,10 @@ const small=document.createElement('canvas'), full=document.createElement('canva
 const quickLabels={photo:'Fotografia assistida',light:'Luminosidade',color:'Identificar cor',money:'Reconhecer notas',document:'Ler documento'};
 const quickButtons=Object.fromEntries(Object.keys(quickLabels).filter(mode=>mode!=='photo').map(mode=>[mode,$('quick-'+mode)]));
 const photoButton=$('quick-photo'),shutter=$('take-photo'),photoLink=$('photo-download');
-let photoMode=false,photoBaseline=null;
+let photoMode=false,photoBaseline=null,photoPreparing=false,photoShooting=false,photoObjectUrl=null;
 const sceneButton=$('quick-scene'),voiceButton=$('quick-voice'),cancelButton=$('quick-cancel'),Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
 let quickJob=null,manualRunning=false,recognition=null,listening=false,manualRevision=0;
-function quickControls(enabled){sceneButton.disabled=!enabled;photoButton.disabled=!enabled;shutter.disabled=!enabled||!photoMode;for(const b of Object.values(quickButtons))b.disabled=!enabled;voiceButton.disabled=!enabled||!Recognition;cancelButton.disabled=!quickJob&&!manualRunning&&!photoMode;}
+function quickControls(enabled){sceneButton.disabled=!enabled;photoButton.disabled=!enabled;shutter.disabled=!enabled||!photoMode||photoPreparing||photoShooting;for(const b of Object.values(quickButtons))b.disabled=!enabled;voiceButton.disabled=!enabled||!Recognition;cancelButton.disabled=!quickJob&&!manualRunning&&!photoMode;}
 if(!Recognition)$('voice-help').textContent='O reconhecimento de voz não está disponível neste navegador. Usa os botões das opções rápidas.';
 let stream=null, timer=null, generation=0, active=false, previous=null, baseline=null, last=0, pending=null, inFlight=false, code='', lastText='', errors=0;
 const setStatus=t=>{if(status.textContent!==t)status.textContent=t;};
@@ -67,11 +67,11 @@ function interruptSpeech(force=false){
 }
 // TalkBack may consume raw touch events; focus and activation provide additional routes.
 for(const event of ['pointerdown','touchstart','focusin','keydown','click'])document.addEventListener(event,()=>interruptSpeech(),{capture:true,passive:true});
-function halt(message='Parado.',focus=true){generation++;active=false;photoMode=false;photoBaseline=null;releaseScreenLock();quickJob=null;manualRunning=false;manualRevision++;listening=false;recognition?.abort();recognition=null;quickControls(false);quiet.reset();silence.disabled=true;if(timer)clearInterval(timer);timer=null;pending?.abort();pending=null;inFlight=false;stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;window.speechSynthesis?.cancel();repeat.disabled=true;desc.textContent='Ainda sem descrição.';previous=baseline=null;lastText='';code='';start.disabled=false;stop.disabled=true;access.disabled=false;remember.disabled=false;setStatus(message);if(focus)start.focus();}
+function halt(message='Parado.',focus=true){generation++;active=false;photoMode=false;photoBaseline=null;photoPreparing=false;photoShooting=false;releaseScreenLock();quickJob=null;manualRunning=false;manualRevision++;listening=false;recognition?.abort();recognition=null;quickControls(false);quiet.reset();silence.disabled=true;if(timer)clearInterval(timer);timer=null;pending?.abort();pending=null;inFlight=false;stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;window.speechSynthesis?.cancel();repeat.disabled=true;desc.textContent='Ainda sem descrição.';previous=baseline=null;lastText='';code='';start.disabled=false;stop.disabled=true;access.disabled=false;remember.disabled=false;setStatus(message);if(focus)start.focus();}
 function capture(mode='scene'){const w=video.videoWidth,h=video.videoHeight;let limit=mode==='document'?1600:640;for(let i=0;i<5;i++){const scale=Math.min(1,limit/Math.max(w,h));full.width=Math.max(1,Math.round(w*scale));full.height=Math.max(1,Math.round(h*scale));big.drawImage(video,0,0,full.width,full.height);const frame=full.toDataURL('image/jpeg',mode==='document'?0.78:0.65);if(frame.length<350000)return frame;limit=Math.floor(limit*0.75);}throw new Error('Imagem demasiado grande.');}
 function resumeScene(){
  if(!active||video.readyState<2){setStatus('Inicia a câmara primeiro.');return;}
- photoMode=false;photoBaseline=null;quickJob=null;manualRevision++;
+ photoMode=false;photoBaseline=null;photoPreparing=false;photoShooting=false;quickJob=null;manualRevision++;
  if(manualRunning)pending?.abort();
  window.speechSynthesis?.cancel();quiet.reset();
  baseline=null;previous=null;lastText='';
@@ -81,27 +81,77 @@ function resumeScene(){
 }
 sceneButton.addEventListener('click',resumeScene);
 function photoSample(){ctx.drawImage(video,0,0,32,24);return ctx.getImageData(0,0,32,24).data;}
-function startPhoto(){
- if(!active||video.readyState<2||!video.videoWidth){setStatus('Inicia a câmara primeiro.');return;}
- if(manualRunning){setStatus('Já existe uma análise em curso. Aguarda a resposta ou cancela a opção.');return;}
- window.speechSynthesis?.cancel();quiet.interrupt(performance.now());
- photoMode=true;photoBaseline=null;quickJob={mode:'photo'};manualRevision++;quickControls(true);
- setStatus('Fotografia assistida. Aponta a câmara à pessoa. A aguardar verificação do enquadramento.');void tick(generation);
+function automaticPhotoControls(capabilities){
+ const controls={};
+ for(const name of ['focusMode','exposureMode','whiteBalanceMode']){
+   if(capabilities?.[name]?.includes('continuous'))controls[name]='continuous';
+ }
+ return controls;
 }
-function takePhoto(){
- if(!active||!photoMode||video.readyState<2||!video.videoWidth){setStatus('Ativa a fotografia assistida primeiro.');return;}
+function preferredPhotoSize(capabilities,w,h){
+ const width=capabilities?.imageWidth?.max,height=capabilities?.imageHeight?.max;
+ if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0||!w||!h)return {};
+ // Prefer the maximum offered still-image dimensions if they preserve the preview shape.
+ const shape=(a,b)=>Math.max(a,b)/Math.min(a,b);
+ if(Math.abs(shape(width,height)/shape(w,h)-1)>0.06)return {};
+ return {imageWidth:width,imageHeight:height};
+}
+async function startPhoto(){
+ if(!active||video.readyState<2||!video.videoWidth){setStatus('Inicia a câmara primeiro.');return;}
+ if(manualRunning||photoPreparing||photoShooting){setStatus('Já existe uma operação em curso. Aguarda a resposta ou cancela a opção.');return;}
+ window.speechSynthesis?.cancel();quiet.interrupt(performance.now());
+ photoMode=true;photoBaseline=null;photoPreparing=true;quickJob=null;const revision=++manualRevision,run=generation;quickControls(true);
+ setStatus('Fotografia assistida. A preparar a câmara.');
  try{
-  const canvas=document.createElement('canvas');canvas.width=video.videoWidth;canvas.height=video.videoHeight;
-  canvas.getContext('2d').drawImage(video,0,0);
-  const url=canvas.toDataURL('image/jpeg',0.94);if(!url.startsWith('data:image/jpeg'))throw Error('Captura inválida.');
-  photoLink.href=url;photoLink.download='Visao-do-Manuel-'+new Date().toISOString().replace(/[:.]/g,'-')+'.jpg';photoLink.hidden=false;
-  photoLink.click();photoMode=false;photoBaseline=null;quickJob=null;manualRevision++;if(manualRunning)pending?.abort();
-  window.speechSynthesis?.cancel();quiet.interrupt(performance.now());baseline=null;quickControls(true);
-  setStatus('Fotografia captada. Pedido de gravação enviado ao navegador. Se necessário, usa Guardar última fotografia.');
- }catch{setStatus('Não foi possível captar a fotografia. Tenta novamente.');}
+   const track=stream?.getVideoTracks()[0];
+   if(track?.getCapabilities&&track.applyConstraints){
+     const controls=automaticPhotoControls(track.getCapabilities());
+     for(const [name,value] of Object.entries(controls)){
+       if(run!==generation||revision!==manualRevision||!photoMode)break;
+       try{const existing=track.getConstraints();await track.applyConstraints({...existing,advanced:[...(existing.advanced||[]),{[name]:value}]});}catch{}
+     }
+   }
+ }catch{}
+ finally{if(run===generation&&revision===manualRevision&&photoMode){photoPreparing=false;quickJob={mode:'photo'};quickControls(true);setStatus('Fotografia assistida. Aponta a câmara à pessoa. A aguardar verificação do enquadramento.');void tick(run);}}
+
+}
+async function takePhoto(){
+ if(!active||!photoMode||video.readyState<2||!video.videoWidth){setStatus('Ativa a fotografia assistida primeiro.');return;}
+ if(photoPreparing||photoShooting)return;
+ const run=generation,revision=++manualRevision;photoShooting=true;quickJob=null;if(manualRunning)pending?.abort();
+ window.speechSynthesis?.cancel();quiet.interrupt(performance.now());quickControls(true);setStatus('A captar a fotografia. Mantém o telemóvel imóvel.');
+ const current=()=>run===generation&&revision===manualRevision&&photoMode&&active;
+ try{
+   // Capture a local backup immediately, in case still capture is unsupported.
+   const canvas=document.createElement('canvas');canvas.width=video.videoWidth;canvas.height=video.videoHeight;
+   canvas.getContext('2d').drawImage(video,0,0);
+   const fallback=canvas.toDataURL('image/jpeg',0.98);if(!fallback.startsWith('data:image/jpeg'))throw Error('Captura inválida.');
+   let blob=null;
+   try{
+     const track=stream?.getVideoTracks()[0];
+     if(window.ImageCapture&&track?.readyState==='live'){
+       const camera=new window.ImageCapture(track);
+       let settings={};
+       try{settings=preferredPhotoSize(await camera.getPhotoCapabilities(),canvas.width,canvas.height);}catch{}
+       if(!current())return;
+       try{blob=await camera.takePhoto(settings);}catch{if(Object.keys(settings).length&&current())blob=await camera.takePhoto();}
+     }
+   }catch{}
+   if(!current())return;
+   if(photoObjectUrl)URL.revokeObjectURL(photoObjectUrl);
+   photoObjectUrl=blob?.size?URL.createObjectURL(blob):null;
+   const extension=blob?.size&&blob.type==='image/png'?'png':blob?.size&&blob.type==='image/webp'?'webp':'jpg';
+   photoLink.href=photoObjectUrl||fallback;
+   photoLink.download='Visao-do-Manuel-'+new Date().toISOString().replace(/[:.]/g,'-')+'.'+extension;photoLink.hidden=false;
+   // Browser may require the user to activate the download link after an asynchronous capture.
+   try{photoLink.click();}catch{}
+   photoMode=false;photoBaseline=null;baseline=null;
+   setStatus((photoObjectUrl?'Fotografia captada diretamente pela câmara.':'Fotografia captada com a resolução do vídeo.')+' Se necessário, usa Guardar última fotografia para gravar.');
+ }catch{if(current())setStatus('Não foi possível captar a fotografia. Tenta novamente.');}
+ finally{if(run===generation&&revision===manualRevision){photoShooting=false;quickControls(true);}}
 }
 photoButton.addEventListener('click',startPhoto);shutter.addEventListener('click',takePhoto);
-function chooseQuick(mode){if(!active||video.readyState<2||!video.videoWidth){setStatus('Inicia a câmara primeiro.');return;}if(manualRunning){setStatus('Já existe uma opção rápida em processamento.');return;}try{const frame=capture(mode);photoMode=false;photoBaseline=null;window.speechSynthesis?.cancel();quiet.interrupt(performance.now());quickJob={mode,frame};manualRevision++;quickControls(true);setStatus(quickLabels[mode]+': imagem captada. A aguardar análise.');tick(generation);}catch(e){setStatus(e.message);}}
+function chooseQuick(mode){if(!active||video.readyState<2||!video.videoWidth){setStatus('Inicia a câmara primeiro.');return;}if(manualRunning){setStatus('Já existe uma opção rápida em processamento.');return;}try{const frame=capture(mode);photoMode=false;photoBaseline=null;photoPreparing=false;photoShooting=false;window.speechSynthesis?.cancel();quiet.interrupt(performance.now());quickJob={mode,frame};manualRevision++;quickControls(true);setStatus(quickLabels[mode]+': imagem captada. A aguardar análise.');tick(generation);}catch(e){setStatus(e.message);}}
 async function runQuick(run){const job=quickJob;if(!job||inFlight||manualRunning)return;const remaining=last?25000-(performance.now()-last):0;if(remaining>0){setStatus(job.mode==='photo'?'Fotografia assistida: a aguardar o intervalo para verificar o enquadramento.':quickLabels[job.mode]+': imagem captada. A aguardar o intervalo entre pedidos.');return;}
  if(job.mode==='photo'){if(!photoMode||video.readyState<2||!video.videoWidth)return;try{job.frame=capture('photo');photoBaseline=photoSample();}catch(e){quickJob=null;setStatus(e.message);return;}}
  quickJob=null;manualRunning=true;inFlight=true;const revision=manualRevision,speechRevision=quiet.snapshot();quickControls(true);last=performance.now();const controller=new AbortController();pending=controller;setStatus(quickLabels[job.mode]+': a analisar.');
@@ -119,7 +169,7 @@ voiceButton.addEventListener('click',()=>{if(!active||!Recognition||listening)re
  r.onresult=e=>{if(run!==generation||recognition!==r)return;const t=e.results[0][0].transcript.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');if(/^(?:tirar|tira|captar|captura)(?:\s+(?:uma|a))?\s+(?:foto|fotografia)[.!]?$/.test(t.trim())){takePhoto();return;}if(/\b(fotografia|foto|fotografar|enquadrar|enquadramento)\b/.test(t)){startPhoto();return;}const mode=/\b(descricao|descrever|observacao|observar|ambiente|continua)\b/.test(t)&&!/\b(documentos?|ler|leitura|manuscrito|texto|notas?|dinheiro|euros?|cores?|cor|tonalidade|luminosidade|luz|iluminacao|escuro|claro)\b/.test(t)?'scene':/\b(documentos?|ler|leitura|manuscrito|texto)\b/.test(t)?'document':/\b(notas?|dinheiro|euros?)\b/.test(t)?'money':/\b(cores?|cor|tonalidade)\b/.test(t)?'color':/\b(luminosidade|luz|iluminacao|escuro|claro)\b/.test(t)?'light':null;if(mode==='scene')resumeScene();else if(mode)chooseQuick(mode);else setStatus('Comando não reconhecido. Tenta novamente ou usa os botões.');};
  r.onerror=()=>{if(run===generation)setStatus('Reconhecimento de voz indisponível. Usa os botões.');};r.onend=()=>{if(recognition===r){recognition=null;listening=false;}};try{r.start();}catch{recognition=null;listening=false;setStatus('Não foi possível ativar o microfone. Usa os botões.');}});
 
-async function tick(run){if(!active||run!==generation)return;void keepScreenAwake(run);if(listening)return;if(quickJob){await runQuick(run);return;}if(quiet.isQuiet(performance.now())||inFlight||video.readyState<2||!video.videoWidth||window.speechSynthesis?.speaking||window.speechSynthesis?.pending)return;
+async function tick(run){if(!active||run!==generation)return;void keepScreenAwake(run);if(listening||photoPreparing||photoShooting)return;if(quickJob){await runQuick(run);return;}if(quiet.isQuiet(performance.now())||inFlight||video.readyState<2||!video.videoWidth||window.speechSynthesis?.speaking||window.speechSynthesis?.pending)return;
   if(photoMode){const now=performance.now();if(last&&now-last<25000)return;const current=photoSample();if(!photoBaseline||difference(photoBaseline,current)>=0.025){quickJob={mode:'photo'};await runQuick(run);}return;}
   ctx.drawImage(video,0,0,32,24);const current=ctx.getImageData(0,0,32,24).data;const now=performance.now();if(last&&now-last<25000)return;if(!shouldDescribe({baseline,current,elapsed:now-last}))return;
   inFlight=true;const speechRevision=quiet.snapshot();last=now;let frame;try{frame=capture();}catch(e){inFlight=false;setStatus(e.message);return;}const controller=new AbortController();pending=controller;
@@ -146,4 +196,4 @@ start.addEventListener('click',async()=>{if(active||authBusy)return;
 });
 silence.addEventListener('click',()=>interruptSpeech(true));
 repeat.addEventListener('click',()=>{if(active&&lastText){window.speechSynthesis?.cancel();speak(lastText);if(!('speechSynthesis' in window)){setStatus(lastText);}}});
-stop.addEventListener('click',()=>halt());document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)halt('Parado ao sair da página.',false);});window.addEventListener('pagehide',()=>halt('Parado.',false));
+stop.addEventListener('click',()=>halt());document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)halt('Parado ao sair da página.',false);});window.addEventListener('pagehide',()=>{halt('Parado.',false);if(photoObjectUrl)URL.revokeObjectURL(photoObjectUrl);photoObjectUrl=null;photoLink.hidden=true;photoLink.removeAttribute('href');});
