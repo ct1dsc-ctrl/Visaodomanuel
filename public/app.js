@@ -15,12 +15,13 @@ let stream=null, timer=null, generation=0, active=false, previous=null, baseline
 const setStatus=t=>{if(status.textContent!==t)status.textContent=t;};
 const detailSelect=$('scene-detail'),rateSelect=$('voice-rate'),intervalSelect=$('scene-interval'),prefsStatus=$('prefs-status');
 const preferencesKey='visao.preferences.v1';
-const allowedDetails=['brief','normal','detailed'],allowedRates=[0.8,1,1.25],allowedIntervals=[25,40,60];
-let preferences={detail:'normal',rate:1,interval:25},detailRevision=0;
+const allowedDetails=['brief','normal','detailed'],allowedRates=[0.8,1,1.25],allowedIntervals=[10,20,30];
+let preferences={detail:'normal',rate:1,interval:10},detailRevision=0;
 try{const saved=JSON.parse(localStorage.getItem(preferencesKey)||'{}')||{};
  if(allowedDetails.includes(saved.detail))preferences.detail=saved.detail;
  if(allowedRates.includes(saved.rate))preferences.rate=saved.rate;
  if(allowedIntervals.includes(saved.interval))preferences.interval=saved.interval;
+ else if([25,40,60].includes(saved.interval))preferences.interval=({25:10,40:20,60:30})[saved.interval];
 }catch{}
 detailSelect.value=preferences.detail;rateSelect.value=String(preferences.rate);intervalSelect.value=String(preferences.interval);
 function savePreferences(){
