@@ -12,8 +12,8 @@ function checkCode(value){
  if(auth(value)){failedAttempts=0;return 'ok';}
  failedAttempts++;return 'invalid';
 }
-const requestedCap=Number(process.env.MAX_REQUESTS_PER_DAY||60);
-const cap=Number.isSafeInteger(requestedCap)&&requestedCap>0?Math.min(60,requestedCap):60;
+const requestedCap=Number(process.env.MAX_REQUESTS_PER_DAY||100);
+const cap=Number.isSafeInteger(requestedCap)&&requestedCap>0?Math.min(100,requestedCap):100;
 let day='', count=0, last=0, busy=false;
 const files={'/':['index.html','text/html; charset=utf-8'],'/app.js':['app.js','text/javascript; charset=utf-8'],'/motion.js':['motion.js','text/javascript; charset=utf-8'],'/quiet.js':['quiet.js','text/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8']};
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(self), microphone=(self), screen-wake-lock=(self)','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"};
