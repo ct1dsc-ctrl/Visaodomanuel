@@ -58,7 +58,7 @@ const server=http.createServer(async(req,res)=>{
       if(check==='limited')return json(res,429,{error:'Demasiadas tentativas de acesso. Tenta novamente dentro de um minuto.'});
       if(check!=='ok')return json(res,401,{error:'Código incorreto ou autorização expirada. Introduz novamente o código de acesso.'});
     }
-    if(busy||Date.now()-last<25000)return json(res,429,{error:'Aguarda alguns segundos.'});
+    if(busy||Date.now()-last<10000)return json(res,429,{error:'Aguarda alguns segundos.'});
     const today=new Date().toISOString().slice(0,10);if(today!==day){day=today;count=0;}
     if(count>=cap)return json(res,429,{error:'Limite diário experimental atingido.'});
     busy=true;
@@ -67,6 +67,7 @@ const server=http.createServer(async(req,res)=>{
       let data;try{data=JSON.parse(body);}catch{return json(res,400,{error:'Pedido inválido.'});}
       if(!data||!validImage(data.current)||(data.previous!=null&&!validImage(data.previous)))return json(res,400,{error:'Imagem inválida.'});
       const mode=data.mode??'scene';if(mode!=='scene'&&!Object.hasOwn(quickInstructions,mode))return json(res,400,{error:'Opção inválida.'});
+      if(mode!=='scene'&&Date.now()-last<25000)return json(res,429,{error:'Aguarda alguns segundos.'});
       const detail=data.detail??'normal';if(mode==='scene'&&!Object.hasOwn(sceneDetail,detail))return json(res,400,{error:'Nível de detalhe inválido.'});
       count++;last=Date.now();
       const upstream=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(visionPayload(mode==='scene'?instruction+' '+sceneDetail[detail]:quickInstructions[mode],data)),signal:AbortSignal.timeout(20000)});
